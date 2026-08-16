@@ -564,6 +564,63 @@
       fill: var(--map-fill-hover);
     }
 
+    .map svg {
+      cursor: grab;
+    }
+
+    .map svg:active {
+      cursor: grabbing;
+    }
+
+    .map-zoom {
+      position: absolute;
+      z-index: 4;
+      top: 10px;
+      right: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.80);
+      border: 1px solid rgba(16, 24, 40, 0.08);
+      border-radius: 12px;
+      box-shadow: 0 8px 20px rgba(28, 45, 72, 0.10);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+
+    body.dark .map-zoom {
+      background: rgba(13, 28, 46, 0.82);
+      border-color: rgba(255, 255, 255, 0.08);
+    }
+
+    .map-zoom button {
+      display: grid;
+      width: 30px;
+      height: 28px;
+      place-items: center;
+      color: var(--ink-soft);
+      background: transparent;
+      font-size: 15px;
+      font-weight: 650;
+      line-height: 1;
+      transition: background 0.16s ease, color 0.16s ease;
+    }
+
+    .map-zoom button:hover {
+      color: var(--blue);
+      background: rgba(0, 122, 255, 0.10);
+    }
+
+    .map-zoom button[data-zoom="reset"] {
+      font-size: 13px;
+      border-top: 1px solid rgba(16, 24, 40, 0.08);
+    }
+
+    body.dark .map-zoom button[data-zoom="reset"] {
+      border-top-color: rgba(255, 255, 255, 0.08);
+    }
+
     /*
       Gilgit-Baltistan, the Kashmir valley/Azad Kashmir area, and Aksai Chin are drawn
       with the exact same fill/stroke as every other state so the full extent of
@@ -1877,12 +1934,40 @@
           <article class="card section">
             <div class="section-head">
               <div>
+                <h2>Basins under the most stress</h2>
+                <div class="sub">Share of stations flagged critical, by river basin</div>
+              </div>
+            </div>
+
+            <div class="chartwrap">
+              <canvas id="basinRiskChart"></canvas>
+            </div>
+          </article>
+        </section>
+
+        <section class="bottom" style="margin-top:16px">
+          <article class="card section">
+            <div class="section-head">
+              <div>
+                <h2>Readings by year</h2>
+                <div class="sub">Most recent CGWB reading date per station, grouped by year</div>
+              </div>
+            </div>
+
+            <div class="chartwrap">
+              <canvas id="readingsYearChart"></canvas>
+            </div>
+          </article>
+
+          <article class="card section">
+            <div class="section-head">
+              <div>
                 <h2>Export</h2>
                 <div class="sub">Scheduled PDF/CSV exports aren't wired up in this prototype</div>
               </div>
             </div>
             <p style="color:var(--muted);font-size:12.5px;line-height:1.6;margin-top:4px">
-              The charts on this page are computed live from the embedded CGWB dataset
+              Every chart on this page is computed live from the embedded CGWB dataset
               (23,979 stations, readings from 2013–2023). A production build would add
               CSV/PDF export and scheduled report delivery here.
             </p>
@@ -2118,36 +2203,6 @@
     const MAP_W = 760;
     const MAP_H = 820;
 
-    const projection = d3.geoMercator().fitSize([MAP_W, MAP_H], indiaGeo);
-    const geoPath = d3.geoPath(projection);
-
-    function buildMapSvg(container) {
-      container.querySelectorAll("svg").forEach(el => el.remove());
-
-      const svg = d3
-        .select(container)
-        .append("svg")
-        .attr("viewBox", `0 0 ${MAP_W} ${MAP_H}`)
-        .attr("preserveAspectRatio", "xMidYMid meet");
-
-      svg
-        .append("g")
-        .attr("class", "states")
-        .selectAll("path")
-        .data(indiaGeo.features)
-        .join("path")
-        .attr("class", "map-state")
-        .attr("d", geoPath)
-        .append("title")
-        .text(d => d.properties.name);
-
-      drawKashmirAdmin(svg);
-
-      svg.append("g").attr("class", "markers");
-
-      return svg;
-    }
-
     /*
       Full-extent Jammu & Kashmir / Ladakh overlay.
       The simplified state topology only ships the India-administered outline for
@@ -2155,6 +2210,11 @@
       the state look cut off/glitchy at the northern edge. This overlay fills in
       those pieces using the same fill and stroke as every other state, so the
       map renders India's full official territory as one continuous shape.
+      These coordinates are defined BEFORE the projection is built so the map's
+      fitSize() call accounts for their full extent (up to ~37°N) — otherwise the
+      overlay is projected using a scale/center fitted only to the shorter base
+      topology, which is what caused it to sit misaligned/clipped at the top of
+      the map box.
     */
 
     const GILGIT_BALTISTAN = [
@@ -2184,6 +2244,93 @@
       [77.85, 35.85], [77.55, 35.2], [78.05, 34.55], [78.55, 33.95],
       [79.6, 33.75]
     ];
+
+    const KASHMIR_OVERLAY_BOUNDS_FEATURES = [
+      { type: "Feature", geometry: { type: "Polygon", coordinates: [GILGIT_BALTISTAN] } },
+      { type: "Feature", geometry: { type: "Polygon", coordinates: [AZAD_KASHMIR] } },
+      { type: "Feature", geometry: { type: "Polygon", coordinates: [AKSAI_CHIN] } }
+    ];
+
+    const projection = d3.geoMercator().fitSize([MAP_W, MAP_H], {
+      type: "FeatureCollection",
+      features: [...indiaGeo.features, ...KASHMIR_OVERLAY_BOUNDS_FEATURES]
+    });
+    const geoPath = d3.geoPath(projection);
+
+    function buildMapSvg(container) {
+      container.querySelectorAll("svg").forEach(el => el.remove());
+
+      const svg = d3
+        .select(container)
+        .append("svg")
+        .attr("viewBox", `0 0 ${MAP_W} ${MAP_H}`)
+        .attr("preserveAspectRatio", "xMidYMid meet");
+
+      const zoomLayer = svg.append("g").attr("class", "zoom-layer");
+
+      zoomLayer
+        .append("g")
+        .attr("class", "states")
+        .selectAll("path")
+        .data(indiaGeo.features)
+        .join("path")
+        .attr("class", "map-state")
+        .attr("d", geoPath)
+        .append("title")
+        .text(d => d.properties.name);
+
+      drawKashmirAdmin(zoomLayer);
+
+      zoomLayer.append("g").attr("class", "markers");
+
+      const zoomBehavior = d3
+        .zoom()
+        .scaleExtent([1, 8])
+        .translateExtent([[0, 0], [MAP_W, MAP_H]])
+        .on("zoom", event => zoomLayer.attr("transform", event.transform));
+
+      svg.call(zoomBehavior).on("dblclick.zoom", null);
+      svg.node().__zoomBehavior = zoomBehavior;
+
+      return svg;
+    }
+
+    function zoomMapBy(svg, factor) {
+      if (!svg || !svg.node() || !svg.node().__zoomBehavior) return;
+      svg.transition().duration(220).call(svg.node().__zoomBehavior.scaleBy, factor);
+    }
+
+    function resetMapZoom(svg) {
+      if (!svg || !svg.node() || !svg.node().__zoomBehavior) return;
+      svg.transition().duration(260).call(svg.node().__zoomBehavior.transform, d3.zoomIdentity);
+    }
+
+    /*
+      Zoom control pill — a small floating +/−/reset cluster, added once per
+      map container. Pass a getter (not the svg itself) since the explore map's
+      svg is built lazily on first visit to that view.
+    */
+    function wireZoomControls(container, getSvg) {
+      if (container.querySelector(".map-zoom")) return;
+
+      const panel = document.createElement("div");
+      panel.className = "map-zoom";
+      panel.innerHTML = `
+        <button type="button" data-zoom="in" title="Zoom in">+</button>
+        <button type="button" data-zoom="out" title="Zoom out">–</button>
+        <button type="button" data-zoom="reset" title="Reset view">⟲</button>
+      `;
+      container.appendChild(panel);
+
+      panel.addEventListener("click", event => {
+        const btn = event.target.closest("button[data-zoom]");
+        if (!btn) return;
+        const svg = getSvg();
+        if (btn.dataset.zoom === "in") zoomMapBy(svg, 1.6);
+        else if (btn.dataset.zoom === "out") zoomMapBy(svg, 1 / 1.6);
+        else resetMapZoom(svg);
+      });
+    }
 
     function drawKashmirAdmin(svg) {
       const areaLine = d3
@@ -2274,6 +2421,8 @@
       refreshOverviewMap(event.target.value);
     });
 
+    wireZoomControls(overviewMapEl, () => overviewSvg);
+
     /* Explore map (full view) */
 
     const exploreMapEl = document.getElementById("exploreMap");
@@ -2291,7 +2440,10 @@
     });
 
     function refreshExploreMap() {
-      if (!exploreSvg) exploreSvg = buildMapSvg(exploreMapEl);
+      if (!exploreSvg) {
+        exploreSvg = buildMapSvg(exploreMapEl);
+        wireZoomControls(exploreMapEl, () => exploreSvg);
+      }
 
       const statusVal = document.getElementById("exploreStatusFilter").value;
       const stateVal = stateSelect.value;
@@ -2675,6 +2827,8 @@
     let statusDoughnutChart = null;
     let depthHistogramChart = null;
     let stateCountChartInst = null;
+    let basinRiskChart = null;
+    let readingsYearChart = null;
 
     function renderReportsCharts() {
       if (reportsRendered) return;
@@ -2821,6 +2975,117 @@
             y: {
               grid: { display: false },
               ticks: { color: chartTextColor(), font: { size: 10.5 } }
+            }
+          }
+        }
+      });
+
+      // Basins under the most stress: share of stations flagged critical, top 8 by station count
+      const basinStats = {};
+      stations.forEach(s => {
+        const basin = s.basin || "Unclassified";
+        if (!basinStats[basin]) basinStats[basin] = { total: 0, critical: 0 };
+        basinStats[basin].total++;
+        if (s.status === "critical") basinStats[basin].critical++;
+      });
+
+      const topBasins = Object.entries(basinStats)
+        .filter(([, v]) => v.total >= 20)
+        .map(([name, v]) => [name, +((v.critical / v.total) * 100).toFixed(1), v.total])
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8);
+
+      basinRiskChart = new Chart(document.getElementById("basinRiskChart"), {
+        type: "bar",
+        data: {
+          labels: topBasins.map(d => d[0]),
+          datasets: [
+            {
+              label: "% of stations critical",
+              data: topBasins.map(d => d[1]),
+              backgroundColor: topBasins.map(d => (d[1] > 20 ? "#ff453a" : d[1] > 10 ? "#ff9f0a" : "#18b8a2")),
+              borderRadius: 6,
+              maxBarThickness: 24
+            }
+          ]
+        },
+        options: {
+          indexAxis: "y",
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: "rgba(18, 28, 40, 0.92)",
+              padding: 12,
+              callbacks: {
+                label: context => {
+                  const [, , total] = topBasins[context.dataIndex];
+                  return `${context.parsed.x}% critical (of ${total.toLocaleString("en-IN")} stations)`;
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              grid: { color: chartGridColor() },
+              ticks: { color: chartTextColor(), font: { size: 10 }, callback: v => `${v}%` }
+            },
+            y: {
+              grid: { display: false },
+              ticks: { color: chartTextColor(), font: { size: 9.5 } }
+            }
+          }
+        }
+      });
+
+      // Readings by year: most recent reading date per station, grouped by year
+      const yearCounts = {};
+      stations.forEach(s => {
+        const year = (s.date || "").slice(0, 4);
+        if (!year) return;
+        yearCounts[year] = (yearCounts[year] || 0) + 1;
+      });
+
+      const years = Object.keys(yearCounts).sort();
+
+      readingsYearChart = new Chart(document.getElementById("readingsYearChart"), {
+        type: "line",
+        data: {
+          labels: years,
+          datasets: [
+            {
+              label: "Stations",
+              data: years.map(y => yearCounts[y]),
+              borderColor: "#007aff",
+              backgroundColor: "rgba(0, 122, 255, 0.12)",
+              fill: true,
+              tension: 0.32,
+              pointRadius: 3,
+              pointBackgroundColor: "#007aff",
+              borderWidth: 2.4
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: "rgba(18, 28, 40, 0.92)",
+              padding: 12,
+              callbacks: { label: context => `${context.parsed.y.toLocaleString("en-IN")} stations last read this year` }
+            }
+          },
+          scales: {
+            x: {
+              grid: { display: false },
+              ticks: { color: chartTextColor(), font: { size: 10 } }
+            },
+            y: {
+              grid: { color: chartGridColor() },
+              ticks: { color: chartTextColor(), font: { size: 10 } }
             }
           }
         }
@@ -3277,7 +3542,7 @@
     document.getElementById("theme").addEventListener("click", () => {
       document.body.classList.toggle("dark");
 
-      [levelChart, trendChart, districtChart, statusDoughnutChart, depthHistogramChart, stateCountChartInst].forEach(chart => {
+      [levelChart, trendChart, districtChart, statusDoughnutChart, depthHistogramChart, stateCountChartInst, basinRiskChart, readingsYearChart].forEach(chart => {
         if (!chart) return;
         if (chart.options.plugins.legend) chart.options.plugins.legend.labels.color = chartTextColor();
         if (chart.options.scales && chart.options.scales.x) chart.options.scales.x.ticks.color = chartTextColor();
